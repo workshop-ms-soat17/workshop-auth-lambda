@@ -42,6 +42,8 @@ quem obtiver o segredo desta função só consegue forjar um token de cliente, n
 ## Estrutura
 
 ```
+terraform/      # função, security group, regra no SG do RDS, rota POST /auth/customer, log group
+scripts/        # build-package.sh: código + dependências para a plataforma da Lambda
 src/auth/
   cpf.py         # normalização e dígitos verificadores, iguais ao TaxId da aplicação
   token.py       # emissão do JWT CUSTOMER
@@ -62,6 +64,62 @@ py -3.12 -m venv .venv
 ```
 
 Os testes não precisam de banco nem de AWS: o repositório e o cliente SSM são substituídos por versões falsas.
+
+## Pipeline
+
+| Evento | O que roda |
+|---|---|
+| Pull Request para `dev` ou `main` | `Terraform static checks` (`ruff`, `pytest`, `fmt`, `validate`; sem credenciais; check obrigatório) e `Terraform plan` |
+| Push na `main` (merge de PR) | `apply` automático |
+| **Run workflow** (`workflow_dispatch`) a partir de `dev` ou `main` | `apply` ou `destroy` |
+
+Com o lab desligado, o `plan` é pulado com um aviso. O número da conta é mascarado nos logs e trocado por `<conta>`
+no artefato do plano. `apply` e `destroy` usam o environment `hml` e nunca rodam ao mesmo tempo.
+
+## Segredo do emissor e rotação
+
+O secret `CUSTOMER_AUTH_JWT_SECRET` do environment `hml` **deste** repositório tem o mesmo valor do
+`APP_SECURITY_CUSTOMER_AUTH_JWT_SECRET` do environment `hml` da aplicação (mínimo de 32 caracteres; diferente do
+segredo dos usuários internos). O `apply` grava o valor no parâmetro SSM `/workshop/hml/customer-auth/jwt-secret`
+pela CLI, fora do state do Terraform, e só quando ele mudou.
+
+Para **rotacionar**: gere um valor novo, atualize os **dois** secrets, rode o `apply` deste repositório e o
+`cd-aws.yml` da aplicação. A versão do parâmetro vira configuração da função, então a AWS descarta os ambientes
+que ainda guardavam o segredo antigo em memória. Tokens emitidos antes da troca deixam de valer
+(duram no máximo 15 min).
+
+## Deploy
+
+Ordem: `workshop-infra-k8s` → `workshop-infra-db` → aplicação (`cd-aws.yml`, que cria a view e o usuário
+somente-leitura) → este repositório.
+
+1. **Actions → Terraform → Run workflow**, branch `dev` (validação) ou `main`, `action` = `apply`.
+2. O resumo da execução mostra a URL da rota. Teste no PowerShell com um CPF **gerado** de um cliente cadastrado na
+   aplicação (nunca um CPF real):
+
+```powershell
+curl.exe -s -X POST "<URL do resumo>" -H "Content-Type: application/json" -d '{\"cpf\": \"<cpf gerado>\"}'
+```
+
+Resposta esperada: `200` com `token`; `401` se o cliente não existir ou estiver inativo; `400` com CPF inválido.
+
+## Destroy (fim da sessão)
+
+Este repositório é o **primeiro** a ser destruído: o `workshop-infra-db` recusa o destroy enquanto esta função
+existir.
+
+1. **Actions → Terraform → Run workflow**, `action` = `destroy`, `confirm` = `hml`.
+2. O `destroy` apaga a função, a rota, o security group, a regra no SG do RDS e o parâmetro SSM do segredo. Pode
+   levar alguns minutos a mais, porque a AWS libera devagar as interfaces de rede de uma função ligada à VPC.
+3. Em seguida, destrua o `workshop-infra-db` e depois o `workshop-infra-k8s`.
+
+## Recuperação
+
+**Banco ou cluster destruído antes desta função** (o destroy para com "State of workshop-... is gone"): as pipelines
+impedem essa ordem, então isso só acontece fora delas. Apague no console, nesta ordem: a função
+`workshop-customer-auth`, o log group `/aws/lambda/workshop-customer-auth`, o security group `workshop-customer-auth`
+(depois que as interfaces de rede da função sumirem) e o parâmetro `/workshop/hml/customer-auth/jwt-secret`. Depois
+apague o objeto `auth-lambda/terraform.tfstate` do bucket.
 
 ## Documentação
 
