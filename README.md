@@ -101,6 +101,9 @@ somente-leitura) → este repositório.
 curl.exe -s -X POST "<URL do resumo>" -H "Content-Type: application/json" -d '{\"cpf\": \"<cpf gerado>\"}'
 ```
 
+O próprio `apply` termina com um smoke test: envia um CPF válido e não cadastrado e espera `401`, o que prova o caminho
+API → função → SSM → banco. Com `503`, o job fica vermelho: confira se a aplicação já foi implantada e rode de novo.
+
 Resposta esperada: `200` com `token`; `401` se o cliente não existir ou estiver inativo; `400` com CPF inválido.
 
 ## Destroy (fim da sessão)
@@ -115,7 +118,7 @@ existir.
 
 ## Recuperação
 
-**Banco ou cluster destruído antes desta função** (o destroy para com "State of workshop-... is gone"): as pipelines
+**Banco ou cluster destruído antes desta função** (o destroy para com "workshop-... is gone"): as pipelines
 impedem essa ordem, então isso só acontece fora delas. Apague no console, nesta ordem: a função
 `workshop-customer-auth`, o log group `/aws/lambda/workshop-customer-auth`, o security group `workshop-customer-auth`
 (depois que as interfaces de rede da função sumirem) e o parâmetro `/workshop/hml/customer-auth/jwt-secret`. Depois
