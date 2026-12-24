@@ -3,6 +3,7 @@ import json
 import logging
 
 import jwt
+import pymysql
 import pytest
 
 from auth import handler as handler_module
@@ -134,7 +135,18 @@ def test_unavailable_log_uses_safe_error_code_without_exception_details(caplog, 
         "requestId": "req-10",
         "gatewayRequestId": "J9aFdjXoIAMEP1w=",
         "errorCode": "CUSTOMER_LOOKUP_FAILED",
+        "errorType": "RuntimeError",
     }
+    assert "sensitive database details" not in caplog.text
+
+
+def test_unavailable_log_carries_the_mysql_error_number_but_not_its_message(caplog):
+    failing = FakeRepository(failure=pymysql.err.OperationalError(1045, "sensitive database details"))
+
+    service(failing).handle(event_with({"cpf": ACTIVE_CPF}), "req-11")
+
+    entry = json.loads(caplog.records[-1].getMessage())
+    assert (entry["errorType"], entry["errorNumber"]) == ("OperationalError", 1045)
     assert "sensitive database details" not in caplog.text
 
 

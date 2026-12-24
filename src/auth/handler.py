@@ -47,8 +47,8 @@ class CustomerAuthService:
             return _error(INVALID_CPF)
         try:
             customer = self._repository.find_by_document(cpf)
-        except Exception:  # noqa: BLE001 - any database failure is the same 503 to the caller
-            _log("unavailable", event, request_id, "CUSTOMER_LOOKUP_FAILED")
+        except Exception as failure:  # noqa: BLE001 - any database failure is the same 503 to the caller
+            _log("unavailable", event, request_id, "CUSTOMER_LOOKUP_FAILED", failure)
             return _error(UNAVAILABLE)
         # Unknown and inactive end in the same response, so the API never reveals which CPFs are registered.
         if customer is None or not customer.active:
@@ -79,7 +79,9 @@ def _read_body(event: dict) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _log(outcome: str, event: dict, request_id: str, error_code: str | None = None) -> None:
+def _log(
+    outcome: str, event: dict, request_id: str, error_code: str | None = None, failure: Exception | None = None
+) -> None:
     entry = {
         "event": "customer_auth",
         "outcome": outcome,
@@ -96,6 +98,11 @@ def _log(outcome: str, event: dict, request_id: str, error_code: str | None = No
         entry["traceId"] = trace_id
     if error_code:
         entry["errorCode"] = error_code
+        # Class and MySQL error number only: they tell a wrong password from a network failure, and the message,
+        # which may carry data, stays out.
+        entry["errorType"] = type(failure).__name__
+        if failure is not None and failure.args and isinstance(failure.args[0], int):
+            entry["errorNumber"] = failure.args[0]
         LOGGER.error(json.dumps(entry))
     else:
         LOGGER.info(json.dumps(entry))
@@ -136,7 +143,7 @@ def handler(event, context):
     request_id = getattr(context, "aws_request_id", "-")
     try:
         service = _default_service()
-    except Exception:  # noqa: BLE001 - SSM or configuration failure: same 503, details only in the log
-        _log("unavailable", event, request_id, "AUTH_CONFIGURATION_FAILED")
+    except Exception as failure:  # noqa: BLE001 - SSM or configuration failure: same 503, cause only in the log
+        _log("unavailable", event, request_id, "AUTH_CONFIGURATION_FAILED", failure)
         return _error(UNAVAILABLE)
     return service.handle(event, request_id)
