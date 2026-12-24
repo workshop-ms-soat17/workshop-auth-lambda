@@ -7,6 +7,8 @@ CUSTOMER_AUTHENTICATION_FAILED (identical for unknown and inactive customers), 5
 import base64
 import json
 import logging
+import os
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -21,6 +23,8 @@ LOGGER.setLevel(logging.INFO)
 INVALID_CPF = (400, "INVALID_CPF", "Informe um CPF válido.")
 NOT_AUTHENTICATED = (401, "CUSTOMER_AUTHENTICATION_FAILED", "Não foi possível autenticar o cliente.")
 UNAVAILABLE = (503, "AUTHENTICATION_UNAVAILABLE", "Autenticação indisponível. Tente novamente.")
+GATEWAY_REQUEST_ID = re.compile(r"[A-Za-z0-9_+/=-]{8,64}")
+XRAY_TRACE_ID = re.compile(r"1-[0-9a-f]{8}-[0-9a-f]{24}")
 
 
 class CustomerAuthService:
@@ -39,20 +43,19 @@ class CustomerAuthService:
     def handle(self, event: dict, request_id: str) -> dict:
         cpf = normalize_cpf(_read_body(event).get("cpf"))
         if cpf is None:
-            _log("invalid_cpf", None, request_id)
+            _log("invalid_cpf", event, request_id)
             return _error(INVALID_CPF)
         try:
             customer = self._repository.find_by_document(cpf)
         except Exception:  # noqa: BLE001 - any database failure is the same 503 to the caller
-            LOGGER.exception("Customer lookup failed (requestId=%s)", request_id)
-            _log("unavailable", cpf, request_id)
+            _log("unavailable", event, request_id, "CUSTOMER_LOOKUP_FAILED")
             return _error(UNAVAILABLE)
         # Unknown and inactive end in the same response, so the API never reveals which CPFs are registered.
         if customer is None or not customer.active:
-            _log("not_authenticated", cpf, request_id)
+            _log("not_authenticated", event, request_id)
             return _error(NOT_AUTHENTICATED)
         issued = issue_customer_token(customer.customer_id, self._jwt_secret, self._token_ttl_seconds, self._clock())
-        _log("success", cpf, request_id)
+        _log("success", event, request_id)
         return _response(
             200,
             {
@@ -76,18 +79,26 @@ def _read_body(event: dict) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _log(outcome: str, cpf: str | None, request_id: str) -> None:
-    # Two last digits at most: enough to correlate a support call, useless to enumerate customers.
-    LOGGER.info(
-        json.dumps(
-            {
-                "event": "customer_auth",
-                "outcome": outcome,
-                "cpfSuffix": cpf[-2:] if cpf else None,
-                "requestId": request_id,
-            }
-        )
-    )
+def _log(outcome: str, event: dict, request_id: str, error_code: str | None = None) -> None:
+    entry = {
+        "event": "customer_auth",
+        "outcome": outcome,
+        "requestId": request_id,
+    }
+    # The HTTP API proxy supplies requestContext; never trust a client-provided header.
+    request_context = event.get("requestContext") if isinstance(event, dict) else None
+    gateway_id = request_context.get("requestId") if isinstance(request_context, dict) else None
+    if isinstance(gateway_id, str) and GATEWAY_REQUEST_ID.fullmatch(gateway_id):
+        entry["gatewayRequestId"] = gateway_id
+    trace_parts = os.getenv("_X_AMZN_TRACE_ID", "").split(";")
+    trace_id = next((part.removeprefix("Root=") for part in trace_parts if part.startswith("Root=")), "")
+    if XRAY_TRACE_ID.fullmatch(trace_id):
+        entry["traceId"] = trace_id
+    if error_code:
+        entry["errorCode"] = error_code
+        LOGGER.error(json.dumps(entry))
+    else:
+        LOGGER.info(json.dumps(entry))
 
 
 def _error(error: tuple[int, str, str]) -> dict:
@@ -126,6 +137,6 @@ def handler(event, context):
     try:
         service = _default_service()
     except Exception:  # noqa: BLE001 - SSM or configuration failure: same 503, details only in the log
-        LOGGER.exception("Configuration failed (requestId=%s)", request_id)
+        _log("unavailable", event, request_id, "AUTH_CONFIGURATION_FAILED")
         return _error(UNAVAILABLE)
     return service.handle(event, request_id)

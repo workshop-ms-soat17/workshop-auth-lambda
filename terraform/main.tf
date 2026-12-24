@@ -107,6 +107,10 @@ resource "aws_lambda_function" "this" {
   memory_size      = 256
   timeout          = 10
 
+  tracing_config {
+    mode = "Active"
+  }
+
   vpc_config {
     subnet_ids         = local.cluster.private_subnet_ids
     security_group_ids = [aws_security_group.lambda.id]

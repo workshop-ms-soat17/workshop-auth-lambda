@@ -91,10 +91,15 @@ def test_database_failure_is_503_without_details():
     }
 
 
-def test_logs_carry_the_outcome_and_two_digits_but_never_the_cpf_or_the_token(repository, caplog):
+def test_logs_correlate_gateway_and_lambda_without_the_cpf_or_token(repository, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="auth")
+    trace_id = "1-12345678-1234567890abcdef12345678"
+    monkeypatch.setenv("_X_AMZN_TRACE_ID", f"Root={trace_id};Parent=1234567890abcdef;Sampled=1")
+    event = event_with({"cpf": ACTIVE_CPF})
+    event["requestContext"] = {"requestId": "J9aFdjXoIAMEP1w="}
+    event["headers"] = {"X-Request-Id": "forged-header"}
 
-    response = service(repository).handle(event_with({"cpf": ACTIVE_CPF}), "req-7")
+    response = service(repository).handle(event, "req-7")
     service(repository).handle(event_with({"cpf": UNKNOWN_CPF}), "req-8")
 
     token = body_of(response)["token"]
@@ -103,11 +108,34 @@ def test_logs_carry_the_outcome_and_two_digits_but_never_the_cpf_or_the_token(re
     assert entries[0] == {
         "event": "customer_auth",
         "outcome": "success",
-        "cpfSuffix": ACTIVE_CPF[-2:],
         "requestId": "req-7",
+        "gatewayRequestId": "J9aFdjXoIAMEP1w=",
+        "traceId": trace_id,
     }
     assert ACTIVE_CPF not in caplog.text and UNKNOWN_CPF not in caplog.text
     assert token not in caplog.text
+    assert "forged-header" not in caplog.text
+    assert "cpfSuffix" not in caplog.text
+    assert "gatewayRequestId" not in entries[1]
+
+
+def test_unavailable_log_uses_safe_error_code_without_exception_details(caplog, monkeypatch):
+    monkeypatch.delenv("_X_AMZN_TRACE_ID", raising=False)
+    failing = FakeRepository(failure=RuntimeError("sensitive database details"))
+    event = event_with({"cpf": ACTIVE_CPF})
+    event["requestContext"] = {"requestId": "J9aFdjXoIAMEP1w="}
+
+    response = service(failing).handle(event, "req-10")
+
+    assert response["statusCode"] == 503
+    assert json.loads(caplog.records[-1].getMessage()) == {
+        "event": "customer_auth",
+        "outcome": "unavailable",
+        "requestId": "req-10",
+        "gatewayRequestId": "J9aFdjXoIAMEP1w=",
+        "errorCode": "CUSTOMER_LOOKUP_FAILED",
+    }
+    assert "sensitive database details" not in caplog.text
 
 
 def test_entry_point_answers_503_when_configuration_cannot_be_loaded(monkeypatch):
