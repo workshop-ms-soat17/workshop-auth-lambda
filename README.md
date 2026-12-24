@@ -36,7 +36,12 @@ quem obtiver o segredo desta função só consegue forjar um token de cliente, n
   `customer_auth_view` (`id`, `document`, `active`). A aplicação cria esse usuário depois das migrations.
 - Segredos (chave do JWT e senha do banco) vêm de parâmetros SSM `SecureString`, lidos na primeira invocação; as
   variáveis de ambiente só trazem os **nomes** dos parâmetros.
-- Os logs registram o resultado, os 2 últimos dígitos do CPF e o `requestId`; nunca o CPF completo, o token ou senhas.
+- Os logs JSON registram resultado, `requestId` da invocação, `gatewayRequestId` do contexto
+  HTTP API e `traceId` do X-Ray quando disponíveis. Falhas usam códigos controlados.
+  CPF, token, senhas e detalhes de exceções ficam fora dos logs.
+- O tracing ativo é configurado pelo Terraform. Verifique se a LabRole consegue publicar traces no
+  X-Ray no ensaio do AWS Academy. Para correlacionar a autenticação, encontre o
+  `apigw-requestid` da resposta nos logs do Gateway e no campo `gatewayRequestId` da Lambda.
 - O CPF vai para a consulta como parâmetro, nunca concatenado no SQL. A conexão exige TLS.
 
 ## Estrutura
