@@ -107,8 +107,10 @@ resource "aws_lambda_function" "this" {
   memory_size      = 256
   timeout          = 10
 
+  # PassThrough: the AWS Academy LabRole cannot call xray:PutTraceSegments and its policies cannot be edited, so
+  # Active would make the function creation fail. Correlation relies on the API Gateway and Lambda request IDs.
   tracing_config {
-    mode = "Active"
+    mode = "PassThrough"
   }
 
   vpc_config {
