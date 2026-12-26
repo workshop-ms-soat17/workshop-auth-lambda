@@ -1,0 +1,23 @@
+[project]
+name = "workshop-auth-lambda"
+version = "0.1.0"
+description = "Customer sign-in by CPF for the workshop management system (AWS Lambda)."
+requires-python = ">=3.12,<3.13"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, I import order, B bugbear, UP pyupgrade, S bandit (security), BLE blind except.
+select = ["E", "W", "F", "I", "B", "UP", "S", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; hard-coded secrets in tests are fake test values.
+"tests/**" = ["S101", "S105", "S106"]

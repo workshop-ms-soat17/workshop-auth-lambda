@@ -1,0 +1,7 @@
+# Local and CI only; never packaged.
+-r requirements.txt
+pytest==9.2.0
+ruff==0.17.7
+# Same library the runtime provides; only imported by config.py, and the tests replace the SSM client with a fake.
+boto3==1.45.0
+coverage==7.18.0

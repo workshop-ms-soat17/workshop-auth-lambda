@@ -1,0 +1,4 @@
+# Runtime dependencies packaged into the Lambda zip (pure Python, no native wheels: customer-cpf-authentication D8).
+# boto3 is not listed: the python3.12 runtime provides it.
+PyMySQL==1.2.4
+PyJWT==2.15.1
