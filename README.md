@@ -39,8 +39,8 @@ quem obtiver o segredo desta função só consegue forjar um token de cliente, n
 - Os logs JSON registram resultado, `requestId` da invocação, `gatewayRequestId` do contexto
   HTTP API e `traceId` do X-Ray quando disponíveis. Falhas usam códigos controlados.
   CPF, token, senhas e detalhes de exceções ficam fora dos logs.
-- O tracing ativo é configurado pelo Terraform. Verifique se a LabRole consegue publicar traces no
-  X-Ray no ensaio do AWS Academy. Para correlacionar a autenticação, encontre o
+- O tracing fica em modo `PassThrough`: a `LabRole` do AWS Academy não tem `xray:PutTraceSegments` (conferido em
+  26/12/2026) e não pode ser editada. Fora do lab, troque para `Active`. Para correlacionar a autenticação, encontre o
   `apigw-requestid` da resposta nos logs do Gateway e no campo `gatewayRequestId` da Lambda.
 - O CPF vai para a consulta como parâmetro, nunca concatenado no SQL. A conexão exige TLS.
 
