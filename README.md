@@ -13,7 +13,38 @@ SOAT, fase 3). Valida o CPF, confere se o cliente existe e está ativo e emite u
 
 ## Tecnologias
 
-Python 3.12, PyMySQL e PyJWT; pytest e Ruff na verificação.
+- Python 3.12, PyMySQL e PyJWT; pytest e Ruff na verificação;
+- AWS: Lambda dentro da VPC, rota no API Gateway HTTP API, SSM Parameter Store e CloudWatch Logs;
+- Terraform, com state remoto em S3 (chave `auth-lambda/terraform.tfstate`);
+- GitHub Actions ([.github/workflows/terraform.yml](.github/workflows/terraform.yml)).
+
+## Arquitetura
+
+```mermaid
+flowchart TB
+    customer(["Cliente"])
+    api["HTTP API workshop-hml<br/>(workshop-infra-k8s)"]
+    subgraph repo["Criado por este repositório"]
+        route["Rota<br/>POST /auth/customer"]
+        fn["Lambda workshop-customer-auth<br/>Python 3.12, subnets privadas"]
+        logs["CloudWatch Logs<br/>JSON, sem CPF nem token"]
+        jwt["SSM: segredo do JWT"]
+    end
+    pwd["SSM: senha do leitor<br/>(workshop-infra-db)"]
+    rds[("RDS MySQL<br/>customer_auth_view")]
+    app["Aplicação no EKS<br/>(workshop-management-system)"]
+
+    customer -->|"1. envia o CPF e<br/>recebe um JWT de 15 min"| api
+    api --> route --> fn
+    fn -->|"2. lê segredos"| jwt
+    fn -->|"2. lê segredos"| pwd
+    fn -->|"3. existe e está ativo?"| rds
+    fn -.-> logs
+    api -->|"4. demais chamadas,<br/>com o JWT"| app
+```
+
+A função só emite o token. Quem o valida, em cada chamada, é a aplicação. A sequência completa, com os erros, está em
+[Arquitetura na nuvem e fluxos principais](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/architecture/cloud-architecture.md#3-sequência-autenticação-do-cliente-por-cpf).
 
 ## Contrato
 
@@ -29,6 +60,17 @@ Python 3.12, PyMySQL e PyJWT; pytest e Ruff na verificação.
 O token é HS256 com cabeçalho `kid=workshop-customer-auth` e claims `iss=workshop-customer-auth`, `sub` = ID do
 cliente e `role=CUSTOMER`. A aplicação escolhe a chave pelo `kid` e recusa qualquer outro papel vindo desse emissor:
 quem obtiver o segredo desta função só consegue forjar um token de cliente, nunca de administrador.
+
+## APIs e endereço do ambiente
+
+- **Este endpoint no Postman:** pasta `Customer sign-in by CPF (AWS only)` da collection. Ele não aparece no Swagger,
+  porque não faz parte da aplicação; o contrato é a tabela acima.
+- **Postman:** [collection completa](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/api/postman/workshop-management-system.postman_collection.json) e
+  [roteiro de teste](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/api/manual-testing.md).
+- **Swagger UI:** `/swagger-ui.html`, com a aplicação rodando localmente
+  ([como subir](https://github.com/workshop-ms-soat17/workshop-management-system#início-rápido)). O API Gateway não publica o Swagger.
+- **Endereço do deploy:** muda a cada criação do ambiente, porque o laboratório é destruído ao fim de cada sessão. O
+  valor atual é o output `http_api_endpoint` do `workshop-infra-k8s`.
 
 ## Segurança
 
@@ -117,8 +159,9 @@ Este repositório é o **primeiro** a ser destruído: o `workshop-infra-db` recu
 existir.
 
 1. **Actions → Terraform → Run workflow**, `action` = `destroy`, `confirm` = `hml`.
-2. O `destroy` apaga a função, a rota, o security group, a regra no SG do RDS e o parâmetro SSM do segredo. Pode
-   levar alguns minutos a mais, porque a AWS libera devagar as interfaces de rede de uma função ligada à VPC.
+2. O `destroy` apaga a função, a rota, o security group, a regra no SG do RDS e o parâmetro SSM do segredo. Leva
+   cerca de 20 minutos (medido em 26/12/2026), porque a AWS libera devagar as interfaces de rede de uma função ligada
+   à VPC.
 3. Em seguida, destrua o `workshop-infra-db` e depois o `workshop-infra-k8s`.
 
 ## Recuperação
